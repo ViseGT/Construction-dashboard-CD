@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<title>施工看板_1｜吊掛巡檢</title>
+<title>施工看板_1｜作業巡檢</title>
 <style>
 /* VOICE: 工地現場的作業許可看板，清楚、密、可快速掃讀
    IDEA: 每日施工許可單貼在柱位平面圖上
@@ -140,7 +140,7 @@ html:not(.light) .t-l2{background:#7f1d1d;color:#fecaca}html:not(.light) .t-ok{b
 .note{font-size:12px;color:var(--tx3);margin-top:16px;line-height:1.6}
 .hidden{display:none !important}
 /* 吊掛巡檢 */
-.ibar{display:flex;align-items:center;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+.ibar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
 .ibtn{height:42px;padding:0 16px;border-radius:11px;background:#9333ea;color:#fff;font-weight:800;font-size:14.5px}
 .ibtn.done{background:var(--panel2);color:#9333ea;border:1.5px solid #9333ea}
 .idone{font-size:12.5px;color:var(--tx2)}
@@ -198,12 +198,12 @@ table.it tfoot th,table.it tfoot td{background:var(--panel2);font-size:12px}
 <div class="wrap">
   <header>
     <div>
-      <h1>每日施工工項看板 <span style="font-size:13px;padding:2px 8px;border-radius:999px;background:var(--accbg);color:var(--acc);vertical-align:3px">_1 吊掛巡檢</span></h1>
+      <h1>每日施工工項看板 <span style="font-size:13px;padding:2px 8px;border-radius:999px;background:var(--accbg);color:var(--acc);vertical-align:3px">_1 作業巡檢</span></h1>
       <p id="sub">匯入施工許可 CSV，依日期查看每天的施工工項與柱位範圍</p>
     </div>
     <div class="hbtns">
       <button class="btn" id="themeBtn" type="button"></button>
-      <button class="btn" id="resBtn" type="button">吊掛巡檢表 <b id="resN" style="color:var(--acc)"></b></button>
+      <button class="btn" id="resBtn" type="button">巡檢表 <b id="resN" style="color:var(--acc)"></b></button>
       <button class="btn hidden" id="clrBtn" type="button" title="刪除這台電腦上保存的匯入資料">清除快取</button>
       <button class="btn pri hidden" id="reBtn" type="button">匯入 CSV</button>
     </div>
@@ -628,7 +628,7 @@ function itemHTML(r) {
     <div class="locs">${r.locs.map(l => `<div class="loc"><span>📍</span>${l.rect ? `<button data-show="${r.i}" data-fl="${esc(l.bld + '|' + l.fl)}">${esc(locLabel(l))}</button>` : `<span class="${l.v ? '' : 'na'}">${esc(locLabel(l))}</span>`}</div>`).join('')}</div>
     <div class="desc" id="d${r.i}">${esc(txt)}</div>${txt.split('\n').length > 3 || txt.length > 90 ? `<button class="more" data-desc="${r.i}">展開內容</button>` : ''}
     <div class="ppl"><div><em>工安</em>${phone(r['工安'], r['工安電話'])}</div><div><em>監工</em>${phone(r['監工'], r['監工電話'])}</div></div>
-    ${r['作業類別'] === '吊掛作業' ? inspBtnHTML(r) : ''}
+    ${inspBtnHTML(r)}
   </article>`;
 }
 
@@ -727,7 +727,7 @@ async function exportPNG(btn) {
 
 /* ════════ 事件 ════════ */
 document.addEventListener('click', e => {
-  const ib = e.target.closest('[data-insp]'); if (ib) { openInsp(+ib.dataset.insp); return; }
+  const ib = e.target.closest('[data-insp]'); if (ib) { openInsp(+ib.dataset.insp, null, ib.dataset.type); return; }
   const t = e.target.closest('[data-day],[data-cat],[data-opt],[data-fl],[data-zoom],[data-tog],[data-more],[data-desc],[data-show],#planArea');
   if (!t) return;
   const d = t.dataset;
@@ -757,21 +757,44 @@ $('dateIn').onchange = e => { if (e.target.value) { S.date = e.target.value; S.p
 let qt; $('q').oninput = e => { clearTimeout(qt); qt = setTimeout(() => { S.q = e.target.value; S.limit = 80; render(); }, 200); };
 document.addEventListener('change', e => { if (e.target.id === 'sortSel') { S.sort = e.target.value; renderList(filtered()); } });
 
-/* ════════ 吊掛作業巡檢 (15 題：符合 1／不符合 0／NA 不計) ════════ */
-const QG = [
-  { g: '文件許可', items: ['吊掛申請', '一機三證', '手順書'] },
-  { g: '設備環境', items: ['區域管制', '外伸支撐', '防脫鈎', '過捲揚', '過載防護'] },
-  { g: '人員到位', items: ['工安或監工', '指揮手', '操作手', '交管'] },
-  { g: '吊掛操作', items: ['吊掛333', '固定捆綁', '無單點吊掛'] }
-];
-const QS = []; QG.forEach((g, gi) => g.items.forEach(t => QS.push({ id: 'q' + (QS.length + 1), t, g: g.g, gi })));
+/* ════════ 作業巡檢 (符合 1／不符合 0／NA 不計入總分) ════════ */
+const CHECKS = {
+  lift: { name: '吊掛作業', cat: '吊掛作業', what: '吊掛內容', groups: [
+    { g: '文件許可', items: ['吊掛申請', '一機三證', '手順書'] },
+    { g: '設備環境', items: ['區域管制', '外伸支撐', '防脫鈎', '過捲揚', '過載防護'] },
+    { g: '人員到位', items: ['工安或監工', '指揮手', '操作手', '交管'] },
+    { g: '吊掛操作', items: ['吊掛333', '固定捆綁', '無單點吊掛'] } ] },
+  steel: { name: '鋼構吊裝', cat: '吊掛作業', what: '吊裝內容', groups: [
+    { g: '文件許可&人員到位', items: ['10日計畫', '手順書', '一機三證', '三方聯合宣導', '工安與監工', '吊掛指揮手', '交管'] },
+    { g: '安全環境&行為', items: ['區域管制', '外伸支撐', '風速雨量確認', '吊裝符合計畫', '吊掛333', '雙鈎勾掛', '落實Stop & Fix', '安全斷點確認'] } ] },
+  dig: { name: '開挖破碎', cat: '開挖或破碎作業', what: '作業內容', groups: [
+    { g: '文件許可&人員到位', items: ['開挖申請', '地下管線確認', '挖掘機證照', '手順書', '挖掘機檢查紀錄', '開挖作業主管', '擋土作業主管', '工安或監工', '交管'] },
+    { g: '安全環境&行為', items: ['倒車警報器', '上下設備', '地面穩固', '區域管制', '不得重壓邊緣', '抑制揚塵'] } ] },
+  scaf: { name: '五公尺以上施工架', cat: '五公尺以上施工架組配/拆除作業', what: '作業內容', groups: [
+    { g: '文件許可&人員到位', items: ['施工申請', '施工圖面', '強度計算書', '材料規格一致', '手順書', '組配作業主管', '工安或監工', '人員身心狀況'] },
+    { g: '安全環境&行為', items: ['物料安全搬運', '吊掛檢點', '立於堅實面', '組拆符合計畫', '風速雨量確認', '扶手先行', '安全勾掛'] } ] },
+  power: { name: '送電開盤_臨時盤', cat: '電力作業', what: '作業內容', groups: [
+    { g: '文件檢查', items: ['施工單申請', '開盤作業', '對相確認(RSTNG)', '手順書', '電匠證照'] },
+    { g: '人員到位', items: ['用電管理人員到位', '工安監工'] },
+    { g: '安全環境', items: ['區域管制', 'SIGN OFF防護', '現場6S淨空', '電線確實架高'] },
+    { g: '安全行為', items: ['人員PPE落實', '使用絕緣手工具', '三用電表確認', '送電後上鎖掛牌'] } ] },
+  move: { name: '100公斤以上搬運', cat: '搬運作業(≥ 100kg)', what: '搬運內容', groups: [
+    { g: '文件許可', items: ['搬運申請', '施工計畫書', '手順書'] },
+    { g: '人員到位', items: ['作業主管', '工安或監工', '專業證照', '人員狀況'] },
+    { g: '安全環境', items: ['搬運動線', '機具限重', '機具警示燈', '物料存放'] },
+    { g: '安全行為', items: ['引導人員', '機具限速', '現場6S', '安全斷點'] } ] }
+};
+const TYPE_ORDER = ['lift', 'steel', 'dig', 'scaf', 'power', 'move'];
+Object.values(CHECKS).forEach(c => { c.qs = []; c.groups.forEach((g, gi) => g.items.forEach(t => c.qs.push({ id: 'q' + (c.qs.length + 1), t, g: g.g, gi }))); });
+const typesFor = cat => TYPE_ORDER.filter(k => CHECKS[k].cat === cat);
+const recType = x => CHECKS[x.type] ? x.type : 'lift';     // 舊紀錄沒有 type → 吊掛作業
 const REC_KEY = 'wp1-lift-insp', WHO_KEY = 'wp1-inspector';
 const loadRecs = () => { try { return JSON.parse(localStorage.getItem(REC_KEY) || '[]'); } catch (e) { return []; } };
 const saveRecs = a => { try { localStorage.setItem(REC_KEY, JSON.stringify(a)); return true; } catch (e) { return false; } };
 const pad = n => String(n).padStart(2, '0');
 const nowHM = () => { const d = new Date(); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const todayStr = () => { const d = new Date(); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; };
-const scoreOf = ans => { let y = 0, a = 0; QS.forEach(q => { const v = ans[q.id]; if (v === 1 || v === 0) { a++; y += v; } }); return { y, a, pct: a ? Math.round(y / a * 100) : null }; };
+const scoreOf = (ans, type) => { let y = 0, a = 0; CHECKS[type].qs.forEach(q => { const v = ans[q.id]; if (v === 1 || v === 0) { a++; y += v; } }); return { y, a, pct: a ? Math.round(y / a * 100) : null }; };
 function toast(m) { const t = $('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('show'), 2200); }
 function permitInfo(r) {
   const loc = r.locs.map(l => l.v ? `${l.bld} ${l.fl} ${l.v[0]}~${l.v[1]} / ${l.v[2]}~${l.v[3]}` : l.raw).join('、');
@@ -780,27 +803,36 @@ function permitInfo(r) {
   return { no: r['單號'], main: r['主承商'], sub: r['次承商'], loc, content: content.length > 90 ? content.slice(0, 90) + '…' : content };
 }
 function inspBtnHTML(r) {
-  const mine = loadRecs().filter(x => x.no === r['單號'] && x.date === S.date);
-  if (!mine.length) return `<div class="ibar"><button class="ibtn" data-insp="${r.i}">開始巡檢</button><span class="idone">吊掛作業 15 項檢查</span></div>`;
-  const last = mine[mine.length - 1], sc = scoreOf(last.ans);
-  return `<div class="ibar"><button class="ibtn done" data-insp="${r.i}">修改巡檢</button><span class="idone">✓ ${esc(last.time)} ${esc(last.inspector)} 已巡檢・<b>${sc.y}/${sc.a}</b> 分${sc.pct != null ? `（${sc.pct}%）` : ''}</span></div>`;
+  const ts = typesFor(r['作業類別']);
+  if (!ts.length) return '';
+  const recs = loadRecs().filter(x => x.no === r['單號'] && x.date === S.date);
+  const btns = ts.map(k => {
+    const last = recs.filter(x => recType(x) === k).pop(), nm = ts.length > 1 ? CHECKS[k].name : '開始巡檢';
+    if (!last) return `<button class="ibtn" data-insp="${r.i}" data-type="${k}">${nm}</button>`;
+    const sc = scoreOf(last.ans, k);
+    return `<button class="ibtn done" data-insp="${r.i}" data-type="${k}" title="${esc(last.time)} ${esc(last.inspector)}">✓ ${ts.length > 1 ? CHECKS[k].name : '已巡檢'} ${sc.y}/${sc.a}</button>`;
+  }).join('');
+  const hint = ts.length > 1 ? '選擇巡檢表：' + ts.map(k => `${CHECKS[k].name} ${CHECKS[k].qs.length} 題`).join('／') : `${CHECKS[ts[0]].name} ${CHECKS[ts[0]].qs.length} 項檢查`;
+  return `<div class="ibar">${btns}<span class="idone">${recs.length ? '點擊可修改' : hint}</span></div>`;
 }
 let F = null;   // 巡檢表單狀態
-function openInsp(i, recId) {
+function openInsp(i, recId, type) {
   const recs = loadRecs();
   let rec = recId ? recs.find(x => x.id === recId) : null;
   const r = S.rows.find(x => x.i === i);
-  if (!rec && r) rec = recs.filter(x => x.no === r['單號'] && x.date === S.date).pop();
+  if (rec) type = recType(rec);
+  else if (r) { type = type || typesFor(r['作業類別'])[0]; rec = recs.filter(x => x.no === r['單號'] && x.date === S.date && recType(x) === type).pop(); }
+  if (!CHECKS[type]) return;
   let who = ''; try { who = localStorage.getItem(WHO_KEY) || ''; } catch (e) {}
-  F = rec ? JSON.parse(JSON.stringify(rec)) : { id: 'R' + Date.now(), date: S.date || todayStr(), time: nowHM(), inspector: who, ans: {}, note: '', ...permitInfo(r) };
-  F.miss = false;
+  F = rec ? JSON.parse(JSON.stringify(rec)) : { id: 'R' + Date.now(), type, date: S.date || todayStr(), time: nowHM(), inspector: who, ans: {}, note: '', ...permitInfo(r) };
+  F.type = type; F.miss = false;
   drawInsp();
 }
 function drawInsp() {
-  const sc = scoreOf(F.ans), done = QS.filter(q => F.ans[q.id] !== undefined).length;
+  const C = CHECKS[F.type], sc = scoreOf(F.ans, F.type), done = C.qs.filter(q => F.ans[q.id] !== undefined).length;
   const sh = $('sheet'); sh.classList.remove('hidden', 'wide'); document.body.style.overflow = 'hidden';
   sh.innerHTML = `<div class="pan">
-    <div class="sh-h"><h2>吊掛作業巡檢</h2><button class="xbtn" data-act="close" aria-label="關閉">×</button></div>
+    <div class="sh-h"><h2>${C.name} 巡檢 <small style="font-weight:500;color:var(--tx3);font-size:13px">${C.qs.length} 題</small></h2><button class="xbtn" data-act="close" aria-label="關閉">×</button></div>
     <div class="sh-b">
       <div class="pinfo"><b>${esc(F.main)}${F.sub ? ` ／ ${esc(F.sub)}` : ''}</b><br>📍 ${esc(F.loc || '—')}<br><span style="color:var(--tx2)">${esc(F.content || '')}</span><br><span class="mono" style="color:var(--tx3);font-size:12px">#${esc(F.no)}</span></div>
       <div class="frow">
@@ -808,47 +840,62 @@ function drawInsp() {
         <label>日期<input id="fDate" type="date" value="${esc(F.date)}"></label>
         <label>填表時間<input id="fTime" type="time" value="${esc(F.time)}"></label>
       </div>
-      ${QG.map((g, gi) => `<div class="qg"><h4><span>${g.g}（${g.items.length} 題）</span><button data-act="grpY" data-g="${gi}">本類全部符合</button></h4>
-        ${QS.filter(q => q.gi === gi).map(q => { const v = F.ans[q.id];
+      ${C.groups.map((g, gi) => `<div class="qg"><h4><span>${esc(g.g)}（${g.items.length} 題）</span><button data-act="grpY" data-g="${gi}">本類全部符合</button></h4>
+        ${C.qs.filter(q => q.gi === gi).map(q => { const v = F.ans[q.id];
           return `<div class="q ${F.miss && v === undefined ? 'miss' : ''}"><div class="qt"><small>${q.id.slice(1)}.</small>${esc(q.t)}</div>
             <div class="seg" role="group" aria-label="${esc(q.t)}"><button class="y ${v === 1 ? 'on' : ''}" data-act="ans" data-q="${q.id}" data-v="1">符合</button><button class="n ${v === 0 ? 'on' : ''}" data-act="ans" data-q="${q.id}" data-v="0">不符合</button><button class="na ${v === 'NA' ? 'on' : ''}" data-act="ans" data-q="${q.id}" data-v="NA">NA</button></div></div>`; }).join('')}
       </div>`).join('')}
       <textarea class="note-in" id="fNote" placeholder="備註（選填）：不符合事項說明、改善要求…">${esc(F.note || '')}</textarea>
-      <div class="scorebar"><div class="sc">得分 <b>${sc.y}</b> / ${sc.a}${sc.pct != null ? `（${sc.pct}%）` : ''}<br><span style="font-size:12px;color:var(--tx3)">已填 ${done}/15 題・NA 不計入總分</span></div>
+      <div class="scorebar"><div class="sc">得分 <b>${sc.y}</b> / ${sc.a}${sc.pct != null ? `（${sc.pct}%）` : ''}<br><span style="font-size:12px;color:var(--tx3)">已填 ${done}/${C.qs.length} 題・NA 不計入總分</span></div>
         <button class="btn" data-act="allY">全部符合</button><button class="btn pri" data-act="save">儲存</button></div>
     </div></div>`;
 }
 function keepInputs() { if (!$('fWho')) return; F.inspector = $('fWho').value.trim(); F.date = $('fDate').value; F.time = $('fTime').value; F.note = $('fNote').value; }
 function closeSheet() { $('sheet').classList.add('hidden'); $('sheet').innerHTML = ''; document.body.style.overflow = ''; }
 
-/* ── 結果表 ── */
-let RV = { date: '' };
-function openResults(date) {
+/* ── 巡檢結果表：依「巡檢表種類 × 巡檢人」分表 ── */
+let RV = { date: '', type: 'all' };
+function dayTables(date, typeFilter) {
+  const day = loadRecs().filter(x => x.date === date).sort((a, b) => a.time.localeCompare(b.time));
+  const out = [];
+  TYPE_ORDER.filter(k => typeFilter === 'all' || k === typeFilter).forEach(k => {
+    const groups = {};
+    day.filter(x => recType(x) === k).forEach(x => (groups[x.inspector || '（未填）'] = groups[x.inspector || '（未填）'] || []).push(x));
+    Object.entries(groups).forEach(([who, list]) => out.push({ type: k, who, list }));
+  });
+  return out;
+}
+function openResults(date, type) {
   const recs = loadRecs(), dates = [...new Set(recs.map(x => x.date))].sort().reverse();
   RV.date = date || (dates.includes(S.date) ? S.date : dates[0] || S.date || todayStr());
+  if (type) RV.type = type;
+  const dayRecs = recs.filter(x => x.date === RV.date), cnt = k => dayRecs.filter(x => recType(x) === k).length;
+  if (RV.type !== 'all' && !cnt(RV.type)) RV.type = 'all';
+  const tbs = dayTables(RV.date, RV.type);
   const sh = $('sheet'); sh.classList.remove('hidden'); sh.classList.add('wide'); document.body.style.overflow = 'hidden';
-  const day = recs.filter(x => x.date === RV.date).sort((a, b) => a.time.localeCompare(b.time));
-  const groups = {}; day.forEach(x => (groups[x.inspector || '（未填）'] = groups[x.inspector || '（未填）'] || []).push(x));
   sh.innerHTML = `<div class="pan">
-    <div class="sh-h"><h2>吊掛巡檢表</h2><button class="xbtn" data-act="close" aria-label="關閉">×</button></div>
+    <div class="sh-h"><h2>巡檢表</h2><button class="xbtn" data-act="close" aria-label="關閉">×</button></div>
     <div class="sh-b">
       <div class="rtools"><select class="sel" id="rDate" aria-label="日期">${(dates.includes(RV.date) ? dates : [RV.date, ...dates]).map(d => `<option value="${d}" ${d === RV.date ? 'selected' : ''}>${d.replace(/-/g, '/')}（${recs.filter(x => x.date === d).length} 筆）</option>`).join('')}</select>
-        <button class="btn" data-act="csv" ${day.length ? '' : 'disabled'}>匯出 Excel (CSV)</button><button class="btn" data-act="png" ${day.length ? '' : 'disabled'}>匯出 PNG</button></div>
-      ${day.length ? Object.entries(groups).map(([who, list]) => tableHTML(RV.date, who, list)).join('') : '<div class="empty">這天還沒有吊掛巡檢紀錄。在清單的吊掛作業點「開始巡檢」即可填寫。</div>'}
-      <p class="note">每位巡檢人一張表；表頭左上為日期、填表時間、巡檢人，欄為 15 個檢查項目，列為每件吊掛作業。符合 1 分、不符合 0 分、NA 不計入總分。紀錄存在這台裝置，不會隨 24 小時資料快取清除。</p>
+        <button class="btn" data-act="csv" ${tbs.length ? '' : 'disabled'}>匯出 Excel (CSV)</button><button class="btn" data-act="png" ${tbs.length ? '' : 'disabled'}>匯出 PNG</button></div>
+      <div class="scroll" style="margin-top:10px"><button class="chip ${RV.type === 'all' ? 'on' : ''}" data-act="rtype" data-k="all">全部 ${dayRecs.length}</button>${TYPE_ORDER.filter(cnt).map(k => `<button class="chip ${RV.type === k ? 'on' : ''}" data-act="rtype" data-k="${k}">${CHECKS[k].name} ${cnt(k)}</button>`).join('')}</div>
+      ${tbs.length ? tbs.map(t => tableHTML(RV.date, t)).join('') : '<div class="empty">這天還沒有巡檢紀錄。在清單的吊掛、開挖破碎、施工架、電力、搬運作業點巡檢按鈕即可填寫。</div>'}
+      <p class="note">每種巡檢表、每位巡檢人各一張表；表頭左上為日期、填表時間、巡檢人，欄為檢查項目，列為每件作業。符合 1 分、不符合 0 分、NA 不計入總分。紀錄存在這台裝置，不會隨 24 小時資料快取清除。</p>
     </div></div>`;
 }
 function timeRange(list) { const ts = list.map(x => x.time).filter(Boolean).sort(); return ts.length ? (ts[0] === ts[ts.length - 1] ? ts[0] : `${ts[0]}～${ts[ts.length - 1]}`) : '—'; }
-function tableHTML(date, who, list) {
-  const colSum = QS.map(q => { let y = 0, a = 0; list.forEach(x => { const v = x.ans[q.id]; if (v === 1 || v === 0) { a++; y += v; } }); return a ? `${y}/${a}` : 'NA'; });
-  const tot = list.reduce((t, x) => { const s = scoreOf(x.ans); t.y += s.y; t.a += s.a; return t; }, { y: 0, a: 0 });
-  return `<div class="tscroll"><table class="it">
+function tableHTML(date, { type, who, list }) {
+  const C = CHECKS[type];
+  const colSum = C.qs.map(q => { let y = 0, a = 0; list.forEach(x => { const v = x.ans[q.id]; if (v === 1 || v === 0) { a++; y += v; } }); return a ? `${y}/${a}` : 'NA'; });
+  const tot = list.reduce((t, x) => { const s = scoreOf(x.ans, type); t.y += s.y; t.a += s.a; return t; }, { y: 0, a: 0 });
+  return `<h3 style="margin:16px 0 0;font-size:16px">${C.name}巡檢表 <small style="font-weight:500;color:var(--tx3);font-size:12.5px">${C.qs.length} 題・${list.length} 件</small></h3>
+  <div class="tscroll"><table class="it">
     <thead><tr><th rowspan="2" class="corner">日期：${date.replace(/-/g, '/')}<br>填表時間：${esc(timeRange(list))}<br>巡檢人：${esc(who)}</th>
-      ${QG.map((g, gi) => `<th colspan="${g.items.length}" class="g${gi + 1}">${g.g}</th>`).join('')}<th rowspan="2">得分</th><th rowspan="2"></th></tr>
-      <tr>${QS.map(q => `<th class="qh g${q.gi + 1}">${esc(q.t)}</th>`).join('')}</tr></thead>
-    <tbody>${list.map(x => { const s = scoreOf(x.ans);
-      return `<tr><th class="who"><div><em>主承商</em>${esc(x.main)}</div><div><em>次承商</em>${esc(x.sub || '—')}</div><div><em>柱位</em>${esc(x.loc || '—')}</div><div><em>吊掛內容</em>${esc(x.content || '—')}</div>${x.note ? `<div><em>備註</em>${esc(x.note)}</div>` : ''}<div style="color:var(--tx3);font-size:11.5px" class="mono">#${esc(x.no)}・${esc(x.time)}</div></th>
-        ${QS.map(q => { const v = x.ans[q.id]; return v === 1 ? '<td class="y">1</td>' : v === 0 ? '<td class="n">0</td>' : '<td class="na">NA</td>'; }).join('')}
+      ${C.groups.map((g, gi) => `<th colspan="${g.items.length}" class="g${gi + 1}">${esc(g.g)}</th>`).join('')}<th rowspan="2">得分</th><th rowspan="2"></th></tr>
+      <tr>${C.qs.map(q => `<th class="qh g${q.gi + 1}">${esc(q.t)}</th>`).join('')}</tr></thead>
+    <tbody>${list.map(x => { const s = scoreOf(x.ans, type);
+      return `<tr><th class="who"><div><em>主承商</em>${esc(x.main)}</div><div><em>次承商</em>${esc(x.sub || '—')}</div><div><em>柱位</em>${esc(x.loc || '—')}</div><div><em>${C.what}</em>${esc(x.content || '—')}</div>${x.note ? `<div><em>備註</em>${esc(x.note)}</div>` : ''}<div style="color:var(--tx3);font-size:11.5px" class="mono">#${esc(x.no)}・${esc(x.time)}</div></th>
+        ${C.qs.map(q => { const v = x.ans[q.id]; return v === 1 ? '<td class="y">1</td>' : v === 0 ? '<td class="n">0</td>' : '<td class="na">NA</td>'; }).join('')}
         <td class="sc">${s.y}/${s.a}<br><span style="font-weight:500;color:var(--tx2)">${s.pct != null ? s.pct + '%' : '—'}</span></td>
         <td><div class="rbtns"><button data-act="edit" data-id="${x.id}">修改</button><button data-act="del" data-id="${x.id}" style="color:#dc2626">刪除</button></div></td></tr>`; }).join('')}</tbody>
     <tfoot><tr><th class="who">符合數／適用數（${list.length} 件）</th>${colSum.map(c => `<td>${c}</td>`).join('')}<td class="sc">${tot.y}/${tot.a}<br><span style="font-weight:500">${tot.a ? Math.round(tot.y / tot.a * 100) + '%' : '—'}</span></td><td></td></tr></tfoot>
@@ -861,55 +908,64 @@ async function saveFile(blob, name) {
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
+const typeTag = () => RV.type === 'all' ? '' : '_' + CHECKS[RV.type].name;
 function exportCSV() {
-  const day = loadRecs().filter(x => x.date === RV.date).sort((a, b) => (a.inspector || '').localeCompare(b.inspector || '') || a.time.localeCompare(b.time));
-  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const head = ['日期', '填表時間', '巡檢人', '單號', '主承商', '次承商', '柱位', '吊掛內容', ...QS.map(x => `${x.g}-${x.t}`), '得分', '適用題數', '得分率', '備註'];
-  const lines = [head.map(q).join(',')].concat(day.map(x => { const s = scoreOf(x.ans);
-    return [x.date, x.time, x.inspector, x.no, x.main, x.sub, x.loc, x.content, ...QS.map(k => x.ans[k.id] === undefined ? '' : x.ans[k.id]), s.y, s.a, s.pct != null ? s.pct + '%' : '', x.note].map(q).join(','); }));
-  saveFile(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' }), `吊掛巡檢_${RV.date}.csv`);
+  const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, lines = [];
+  TYPE_ORDER.filter(k => RV.type === 'all' || k === RV.type).forEach(k => {
+    const C = CHECKS[k], day = loadRecs().filter(x => x.date === RV.date && recType(x) === k).sort((a, b) => (a.inspector || '').localeCompare(b.inspector || '') || a.time.localeCompare(b.time));
+    if (!day.length) return;
+    if (lines.length) lines.push('');
+    lines.push(q(`${C.name}巡檢表（${C.qs.length} 題）`));
+    lines.push(['巡檢表', '日期', '填表時間', '巡檢人', '單號', '主承商', '次承商', '柱位', C.what, ...C.qs.map(x => `${x.g}-${x.t}`), '得分', '適用題數', '得分率', '備註'].map(q).join(','));
+    day.forEach(x => { const s = scoreOf(x.ans, k);
+      lines.push([C.name, x.date, x.time, x.inspector, x.no, x.main, x.sub, x.loc, x.content, ...C.qs.map(c => x.ans[c.id] === undefined ? '' : x.ans[c.id]), s.y, s.a, s.pct != null ? s.pct + '%' : '', x.note].map(q).join(',')); });
+  });
+  saveFile(new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv' }), `巡檢表${typeTag()}_${RV.date}.csv`);
 }
 async function exportTablePNG() {
-  const day = loadRecs().filter(x => x.date === RV.date).sort((a, b) => a.time.localeCompare(b.time));
-  const groups = {}; day.forEach(x => (groups[x.inspector || '（未填）'] = groups[x.inspector || '（未填）'] || []).push(x));
+  const tbs = dayTables(RV.date, RV.type);
   const FONT = (w, px) => `${w} ${px}px -apple-system,"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif`;
-  const C0 = 460, CQ = 84, CS = 120, PADX = 30, W = PADX * 2 + C0 + CQ * QS.length + CS;
+  const C0 = 460, CQ = 88, CS = 120, PADX = 30, maxQ = Math.max(...tbs.map(t => CHECKS[t.type].qs.length));
+  const W = PADX * 2 + C0 + CQ * maxQ + CS;
   const meas = document.createElement('canvas').getContext('2d');
   const wrap = (t, w, f) => { meas.font = f; const out = []; String(t).split('\n').forEach(p => { let cur = ''; for (const ch of p) { if (meas.measureText(cur + ch).width > w && cur) { out.push(cur); cur = ch; } else cur += ch; } out.push(cur); }); return out; };
-  const tables = Object.entries(groups).map(([who, list]) => {
-    const rows = list.map(x => { const ls = []; [['主承商', x.main], ['次承商', x.sub || '—'], ['柱位', x.loc || '—'], ['吊掛內容', x.content || '—']].concat(x.note ? [['備註', x.note]] : []).forEach(([k, v]) => wrap(`${k}：${v}`, C0 - 24, FONT(500, 20)).forEach(l => ls.push(l))); return { x, ls, h: Math.max(70, ls.length * 28 + 22) }; });
-    return { who, list, rows, h: 50 + 110 + rows.reduce((t, r) => t + r.h, 0) + 54 + 40 };
+  const blocks = tbs.map(tb => {
+    const C = CHECKS[tb.type];
+    const rows = tb.list.map(x => { const ls = []; [['主承商', x.main], ['次承商', x.sub || '—'], ['柱位', x.loc || '—'], [C.what, x.content || '—']].concat(x.note ? [['備註', x.note]] : []).forEach(([k, v]) => wrap(`${k}：${v}`, C0 - 24, FONT(500, 20)).forEach(l => ls.push(l))); return { x, ls, h: Math.max(70, ls.length * 28 + 22) }; });
+    const qh = Math.max(66, ...C.qs.map(q => wrap(q.t, CQ - 10, FONT(700, 18)).length * 24 + 18));
+    return { ...tb, C, rows, qh, h: 56 + 44 + qh + rows.reduce((t, r) => t + r.h, 0) + 54 + 24 };
   });
-  const H = 90 + tables.reduce((t, b) => t + b.h, 0) + 30;
+  const H = 90 + blocks.reduce((t, b) => t + b.h, 0) + 30;
   const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d');
   x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
-  x.fillStyle = '#0f172a'; x.font = FONT(800, 38); x.fillText(`吊掛作業巡檢表　${RV.date.replace(/-/g, '/')}`, PADX, 58);
+  x.fillStyle = '#0f172a'; x.font = FONT(800, 38); x.fillText(`作業巡檢表　${RV.date.replace(/-/g, '/')}`, PADX, 58);
   const GC = ['#eff6ff', '#f0fdf4', '#fefce8', '#faf5ff'];
+  const cell = (cx, cy, w, h, fill, text, f, color, align) => { if (fill) { x.fillStyle = fill; x.fillRect(cx, cy, w, h); } x.strokeStyle = '#cbd5e1'; x.lineWidth = 1.5; x.strokeRect(cx, cy, w, h); if (text != null) { x.fillStyle = color || '#0f172a'; x.font = f; x.textAlign = align || 'center'; x.textBaseline = 'middle'; const ls = String(text).split('\n'), lh = parseInt(f.match(/(\d+)px/)[1]) + 6; ls.forEach((l, i) => x.fillText(l, align === 'left' ? cx + 12 : cx + w / 2, cy + h / 2 + (i - (ls.length - 1) / 2) * lh)); x.textAlign = 'left'; x.textBaseline = 'alphabetic'; } };
   let y = 90;
-  const cell = (cx, cy, w, h, fill, text, f, color, align) => { if (fill) { x.fillStyle = fill; x.fillRect(cx, cy, w, h); } x.strokeStyle = '#cbd5e1'; x.lineWidth = 1.5; x.strokeRect(cx, cy, w, h); if (text != null) { x.fillStyle = color || '#0f172a'; x.font = f; x.textAlign = align || 'center'; x.textBaseline = 'middle'; const ls = String(text).split('\n'); ls.forEach((l, i) => x.fillText(l, align === 'left' ? cx + 12 : cx + w / 2, cy + h / 2 + (i - (ls.length - 1) / 2) * (parseInt(f.match(/(\d+)px/)[1]) + 6))); x.textAlign = 'left'; x.textBaseline = 'alphabetic'; } };
-  tables.forEach(tb => {
-    y += 20;
-    const hx = PADX + C0, h1 = 44, h2 = 66;
+  blocks.forEach(tb => {
+    const C = tb.C, hx = PADX + C0, h1 = 44, h2 = tb.qh;
+    x.fillStyle = '#0f172a'; x.font = FONT(800, 26); x.fillText(`${C.name}巡檢表（${C.qs.length} 題・${tb.list.length} 件）`, PADX, y + 36);
+    y += 56;
     cell(PADX, y, C0, h1 + h2, '#f1f5f9', `日期：${RV.date.replace(/-/g, '/')}\n填表時間：${timeRange(tb.list)}\n巡檢人：${tb.who}`, FONT(700, 22), '#0f172a', 'left');
-    let cx = hx; QG.forEach((g, gi) => { cell(cx, y, CQ * g.items.length, h1, GC[gi], g.g, FONT(800, 22)); cx += CQ * g.items.length; });
+    let cx = hx; C.groups.forEach((g, gi) => { cell(cx, y, CQ * g.items.length, h1, GC[gi], g.g, FONT(800, 20)); cx += CQ * g.items.length; });
     cell(cx, y, CS, h1 + h2, '#f1f5f9', '得分', FONT(800, 22));
-    QS.forEach((q, i) => cell(hx + i * CQ, y + h1, CQ, h2, GC[q.gi], wrap(q.t, CQ - 10, FONT(700, 18)).join('\n'), FONT(700, 18)));
+    C.qs.forEach((q, i) => cell(hx + i * CQ, y + h1, CQ, h2, GC[q.gi], wrap(q.t, CQ - 10, FONT(700, 18)).join('\n'), FONT(700, 18)));
     y += h1 + h2;
     tb.rows.forEach(({ x: rec, ls, h }) => {
       cell(PADX, y, C0, h, '#fff'); x.fillStyle = '#334155'; x.font = FONT(500, 20); ls.forEach((l, i) => x.fillText(l, PADX + 12, y + 30 + i * 28));
-      QS.forEach((q, i) => { const v = rec.ans[q.id]; cell(hx + i * CQ, y, CQ, h, v === 0 ? '#dc2626' : '#fff', v === 1 ? '1' : v === 0 ? '0' : 'NA', FONT(800, 24), v === 1 ? '#15803d' : v === 0 ? '#fff' : '#94a3b8'); });
-      const s = scoreOf(rec.ans); cell(hx + QS.length * CQ, y, CS, h, '#fff', `${s.y}/${s.a}\n${s.pct != null ? s.pct + '%' : '—'}`, FONT(800, 22));
+      C.qs.forEach((q, i) => { const v = rec.ans[q.id]; cell(hx + i * CQ, y, CQ, h, v === 0 ? '#dc2626' : '#fff', v === 1 ? '1' : v === 0 ? '0' : 'NA', FONT(800, 24), v === 1 ? '#15803d' : v === 0 ? '#fff' : '#94a3b8'); });
+      const s = scoreOf(rec.ans, tb.type); cell(hx + C.qs.length * CQ, y, CS, h, '#fff', `${s.y}/${s.a}\n${s.pct != null ? s.pct + '%' : '—'}`, FONT(800, 22));
       y += h;
     });
-    const tot = tb.list.reduce((t, r) => { const s = scoreOf(r.ans); t.y += s.y; t.a += s.a; return t; }, { y: 0, a: 0 });
+    const tot = tb.list.reduce((t, r) => { const s = scoreOf(r.ans, tb.type); t.y += s.y; t.a += s.a; return t; }, { y: 0, a: 0 });
     cell(PADX, y, C0, 54, '#f1f5f9', `符合數／適用數（${tb.list.length} 件）`, FONT(700, 20), '#0f172a', 'left');
-    QS.forEach((q, i) => { let yy = 0, a = 0; tb.list.forEach(r => { const v = r.ans[q.id]; if (v === 1 || v === 0) { a++; yy += v; } }); cell(hx + i * CQ, y, CQ, 54, '#f1f5f9', a ? `${yy}/${a}` : 'NA', FONT(700, 19)); });
-    cell(hx + QS.length * CQ, y, CS, 54, '#f1f5f9', `${tot.y}/${tot.a}`, FONT(800, 20));
-    y += 54 + 20;
+    C.qs.forEach((q, i) => { let yy = 0, a = 0; tb.list.forEach(r => { const v = r.ans[q.id]; if (v === 1 || v === 0) { a++; yy += v; } }); cell(hx + i * CQ, y, CQ, 54, '#f1f5f9', a ? `${yy}/${a}` : 'NA', FONT(700, 19)); });
+    cell(hx + C.qs.length * CQ, y, CS, 54, '#f1f5f9', `${tot.y}/${tot.a}`, FONT(800, 20));
+    y += 54 + 24;
   });
   x.fillStyle = '#94a3b8'; x.font = FONT(500, 18); x.fillText('符合 1 分・不符合 0 分・NA 不計入總分　｜　施工看板_1', PADX, H - 14);
   const blob = await new Promise(r => cv.toBlob(r, 'image/png'));
-  saveFile(blob, `吊掛巡檢表_${RV.date}.png`);
+  saveFile(blob, `巡檢表${typeTag()}_${RV.date}.png`);
 }
 function refreshResN() { const n = loadRecs().filter(x => x.date === S.date).length; $('resN').textContent = n ? n : ''; }
 $('resBtn').onclick = () => openResults();
@@ -919,18 +975,20 @@ $('sheet').addEventListener('click', e => {
   const b = e.target.closest('[data-act]'); if (!b) return;
   const a = b.dataset.act;
   if (a === 'close') { closeSheet(); if (S.rows.length) render(); refreshResN(); return; }
-  if (a === 'ans') { keepInputs(); const v = b.dataset.v === 'NA' ? 'NA' : +b.dataset.v; F.ans[b.dataset.q] = F.ans[b.dataset.q] === v ? undefined : v; if (F.ans[b.dataset.q] === undefined) delete F.ans[b.dataset.q]; drawInsp(); return; }
-  if (a === 'grpY') { keepInputs(); QS.filter(q => q.gi === +b.dataset.g).forEach(q => F.ans[q.id] = 1); drawInsp(); return; }
-  if (a === 'allY') { keepInputs(); QS.forEach(q => { if (F.ans[q.id] === undefined) F.ans[q.id] = 1; }); drawInsp(); toast('未填的題目已設為「符合」'); return; }
+  if (a === 'rtype') { openResults(RV.date, b.dataset.k); return; }
+  if (a === 'ans') { keepInputs(); const v = b.dataset.v === 'NA' ? 'NA' : +b.dataset.v; if (F.ans[b.dataset.q] === v) delete F.ans[b.dataset.q]; else F.ans[b.dataset.q] = v; drawInsp(); return; }
+  if (a === 'grpY') { keepInputs(); CHECKS[F.type].qs.filter(q => q.gi === +b.dataset.g).forEach(q => F.ans[q.id] = 1); drawInsp(); return; }
+  if (a === 'allY') { keepInputs(); CHECKS[F.type].qs.forEach(q => { if (F.ans[q.id] === undefined) F.ans[q.id] = 1; }); drawInsp(); toast('未填的題目已設為「符合」'); return; }
   if (a === 'save') {
     keepInputs();
+    const qs = CHECKS[F.type].qs;
     if (!F.inspector) { toast('請填寫巡檢人'); $('fWho').focus(); return; }
-    if (QS.some(q => F.ans[q.id] === undefined)) { F.miss = true; drawInsp(); toast(`還有 ${QS.filter(q => F.ans[q.id] === undefined).length} 題未填`); return; }
+    if (qs.some(q => F.ans[q.id] === undefined)) { F.miss = true; drawInsp(); toast(`還有 ${qs.filter(q => F.ans[q.id] === undefined).length} 題未填`); return; }
     try { localStorage.setItem(WHO_KEY, F.inspector); } catch (e) {}
     const recs = loadRecs().filter(x => x.id !== F.id), rec = { ...F, savedAt: Date.now() }; delete rec.miss;
     recs.push(rec);
     if (!saveRecs(recs)) { toast('儲存失敗：這台裝置的儲存空間不足或被停用'); return; }
-    const s = scoreOf(F.ans); closeSheet(); render(); refreshResN(); toast(`已儲存：${s.y}/${s.a} 分`); return;
+    const s = scoreOf(F.ans, F.type); closeSheet(); render(); refreshResN(); toast(`已儲存 ${CHECKS[F.type].name}：${s.y}/${s.a} 分`); return;
   }
   if (a === 'edit') { openInsp(null, b.dataset.id); return; }
   if (a === 'del') { if (!confirm('刪除這筆巡檢紀錄？')) return; saveRecs(loadRecs().filter(x => x.id !== b.dataset.id)); openResults(RV.date); refreshResN(); return; }
