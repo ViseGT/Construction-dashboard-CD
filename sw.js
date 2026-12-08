@@ -1,5 +1,5 @@
 // 每日施工工項看板：離線快取，24 小時後整批清除重抓
-const CACHE = 'wp-board1-v1', TTL = 24 * 3600e3, STAMP = './__stamp';
+const CACHE = 'wp-board1-v3', TTL = 24 * 3600e3, STAMP = './__stamp';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', e => { self.skipWaiting(); e.waitUntil(fresh().then(c => c.addAll(SHELL)).catch(() => {})); });
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x !== CACHE).map(x => caches.delete(x)))).then(() => self.clients.claim())));
