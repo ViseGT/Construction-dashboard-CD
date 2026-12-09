@@ -816,7 +816,14 @@ function permitInfo(r) {
   const loc = r.locs.map(l => l.v ? `${l.bld} ${l.fl} ${l.v[0]}~${l.v[1]} / ${l.v[2]}~${l.v[3]}` : l.raw).join('、');
   const first = String(r['施工內容'] || '').split('\n').map(x => x.trim()).filter(Boolean).slice(0, 2).join('；');
   const content = [r['作業細項'], first].filter(Boolean).join('：');
-  return { no: r['單號'], main: r['主承商'], sub: r['次承商'], loc, content: content.length > 90 ? content.slice(0, 90) + '…' : content };
+  return { no: r['單號'], main: r['主承商'], sub: r['次承商'], loc, content: content.length > 90 ? content.slice(0, 90) + '…' : content, ...permitMeta(r) };
+}
+// 統計用欄位：廠別、主承商代碼、作業類別、風險、工安、監工、結構化區域
+function permitMeta(r) {
+  const names = v => String(v || '').split(/\n/).map(x => x.trim()).filter(Boolean).join('、');
+  return { site: r['廠別'] || '', code: r.sub || '', cat: r['作業類別'] || '', risk: r['風險判定'] || '', status: r['施工狀態'] || '',
+    safety: names(r['工安']), supervisor: names(r['監工']), period: [r.start, r.end],
+    areas: r.locs.map(l => l.v ? { bld: l.bld, fl: l.fl, cols: `${l.v[0]}~${l.v[1]}/${l.v[2]}~${l.v[3]}` } : { bld: l.bld || '其他', fl: l.fl || '—', cols: '', raw: l.raw }) };
 }
 function inspBtnHTML(r) {
   const ts = typesFor(r['作業類別']);
@@ -893,7 +900,7 @@ function openResults(date, type) {
     <div class="sh-h"><h2>巡檢表</h2><button class="xbtn" data-act="close" aria-label="關閉">×</button></div>
     <div class="sh-b">
       <div class="rtools"><select class="sel" id="rDate" aria-label="日期">${(dates.includes(RV.date) ? dates : [RV.date, ...dates]).map(d => `<option value="${d}" ${d === RV.date ? 'selected' : ''}>${d.replace(/-/g, '/')}（${recs.filter(x => x.date === d).length} 筆）</option>`).join('')}</select>
-        <button class="btn" data-act="csv" ${tbs.length ? '' : 'disabled'}>匯出 Excel (CSV)</button><button class="btn" data-act="png" ${tbs.length ? '' : 'disabled'}>匯出 PNG</button></div>
+        <button class="btn" data-act="csv" ${tbs.length ? '' : 'disabled'}>匯出 Excel (CSV)</button><button class="btn" data-act="png" ${tbs.length ? '' : 'disabled'}>匯出 PNG</button><button class="btn" data-act="json" ${tbs.length ? '' : 'disabled'} title="本日全部巡檢紀錄，給施工看板_Dashboard 彙整用">匯出 JSON（本日）</button><button class="btn" data-act="jsonall" ${recs.length ? '' : 'disabled'}>JSON（全部日期）</button></div>
       <div class="scroll" style="margin-top:10px"><button class="chip ${RV.type === 'all' ? 'on' : ''}" data-act="rtype" data-k="all">全部 ${dayRecs.length}</button>${TYPE_ORDER.filter(cnt).map(k => `<button class="chip ${RV.type === k ? 'on' : ''}" data-act="rtype" data-k="${k}">${CHECKS[k].name} ${cnt(k)}</button>`).join('')}</div>
       ${tbs.length ? tbs.map(t => tableHTML(RV.date, t)).join('') : '<div class="empty">這天還沒有巡檢紀錄。在清單的吊掛、開挖破碎、施工架、電力、搬運作業點巡檢按鈕即可填寫。</div>'}
       <p class="note">每種巡檢表、每位巡檢人各一張表；表頭左上為日期、填表時間、巡檢人，欄為檢查項目，列為每件作業。符合 1 分、不符合 0 分、NA 不計入總分。紀錄存在這台裝置，不會隨 24 小時資料快取清除。</p>
@@ -925,6 +932,27 @@ async function saveFile(blob, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 const typeTag = () => RV.type === 'all' ? '' : '_' + CHECKS[RV.type].name;
+/* ── JSON 匯出：給 施工看板_Dashboard 彙整 ── */
+function exportJSON(date) {
+  const recs = loadRecs().filter(x => !date || x.date === date).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  if (!recs.length) { toast('沒有可匯出的紀錄'); return; }
+  const out = recs.map(x => {
+    const k = recType(x), C = CHECKS[k], sc = scoreOf(x.ans, k);
+    let meta = x.site !== undefined ? x : null;
+    if (!meta) { const r = S.rows.find(r => r['單號'] === x.no); meta = r ? permitMeta(r) : {}; }   // 舊紀錄：用目前匯入的 CSV 補欄位
+    return { id: x.id, date: x.date, time: x.time, inspector: x.inspector, type: k, typeName: C.name,
+      permit: { no: x.no, site: meta.site || '', code: meta.code || '', cat: meta.cat || C.cat, risk: meta.risk || '', status: meta.status || '',
+        main: x.main, sub: x.sub || '', safety: meta.safety || '', supervisor: meta.supervisor || '', period: meta.period || [], loc: x.loc || '', areas: meta.areas || [], content: x.content || '' },
+      answers: Object.fromEntries(C.qs.map(q => [q.t, x.ans[q.id] === undefined ? null : x.ans[q.id]])),
+      groups: Object.fromEntries(C.groups.map(g => [g.g, g.items])),
+      score: { got: sc.y, applicable: sc.a, pct: sc.pct }, fails: C.qs.filter(q => x.ans[q.id] === 0).map(q => q.t), note: x.note || '' };
+  });
+  const dates = [...new Set(out.map(x => x.date))].sort();
+  const doc = { schema: 'f22-inspection/1', app: '施工看板_1', exportedAt: new Date().toISOString(), range: [dates[0], dates[dates.length - 1]],
+    inspectors: [...new Set(out.map(x => x.inspector))], count: out.length, records: out };
+  const name = `巡檢紀錄_${date || (dates[0] + '_' + dates[dates.length - 1])}_${(doc.inspectors[0] || '').replace(/[\\/:*?"<>|]/g, '')}.json`;
+  saveFile(new Blob([JSON.stringify(doc, null, 1)], { type: 'application/json' }), name);
+}
 function exportCSV() {
   const q = v => `"${String(v ?? '').replace(/"/g, '""')}"`, lines = [];
   TYPE_ORDER.filter(k => RV.type === 'all' || k === RV.type).forEach(k => {
@@ -1009,6 +1037,8 @@ $('sheet').addEventListener('click', e => {
   if (a === 'edit') { openInsp(null, b.dataset.id); return; }
   if (a === 'del') { if (!confirm('刪除這筆巡檢紀錄？')) return; saveRecs(loadRecs().filter(x => x.id !== b.dataset.id)); openResults(RV.date); refreshResN(); return; }
   if (a === 'csv') { exportCSV(); return; }
+  if (a === 'json') { exportJSON(RV.date); return; }
+  if (a === 'jsonall') { exportJSON(null); return; }
   if (a === 'png') { exportTablePNG(); return; }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('sheet').classList.contains('hidden')) closeSheet(); });
